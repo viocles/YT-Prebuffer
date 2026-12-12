@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <header>
+    <img src="icons/32.png" alt="" width="20" height="20">
+    <h1>YT Prebuffer</h1>
+    <label class="sw" title="On/Off"><input type="checkbox" id="enabled"><span></span></label>
+  </header>
+
+  <section class="live">
+    <div class="big"><span id="ahead">–</span><small>buffered ahead</small></div>
+    <div class="bar"><i id="barFill"></i></div>
+    <div class="meta" id="meta">No YouTube video in the active tab</div>
+    <div class="state" id="state"></div>
+  </section>
+
+  <section class="set">
+    <div class="field">
+      <div class="lbl"><span>Buffer target</span><output id="targetOut"></output></div>
+      <input type="range" id="targetSec" min="30" max="1800" step="30">
+    </div>
+    <div class="hint">YouTube's server still decides how much it sends: it starts at 15&nbsp;s and raises the limit during playback. The extension makes the player keep downloading without pauses up to that limit.</div>
+  </section>
+
+  <div class="note" id="reloadNote" hidden>
+    <span>Applies after reloading the page</span>
+    <button id="reload">Reload</button>
+  </div>
+
+  <div class="warn" id="quota" hidden>
+    <b>Browser buffer limit reached</b>
+    <span>Chromium only keeps ~150&nbsp;MB of video buffered by default (≈ 45&nbsp;s of 4K60). Start the browser with these flags to raise it:</span>
+    <code id="flags">--mse-video-buffer-size-limit-mb=1024 --mse-audio-buffer-size-limit-mb=100</code>
+    <button id="copy">Copy</button>
+  </div>
+
+  <script src="popup.js"></script>
+</body>
+</html>
