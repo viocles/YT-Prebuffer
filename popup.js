@@ -35,6 +35,28 @@ $('copy').addEventListener('click', async () => {
   } catch (_) {}
 });
 
+$('diag').addEventListener('click', () => {
+  if (tabId == null) return;
+  chrome.tabs.sendMessage(tabId, { type: 'ytpb:diag' }, { frameId: 0 }, async (res) => {
+    const btn = $('diag');
+    if (chrome.runtime.lastError || !res) { btn.textContent = 'No YouTube tab'; setTimeout(() => (btn.textContent = 'Copy diagnostics'), 1500); return; }
+    const ua = navigator.userAgentData;
+    const out = {
+      extension: chrome.runtime.getManifest().version,
+      browser: ua ? ua.brands.map((b) => `${b.brand} ${b.version}`).join(', ') : navigator.userAgent,
+      cfg: res.cfg,
+      now: { res: res.res, codecs: res.codecs, bw: res.bw, ahead: +res.ahead.toFixed(1), serverTargetMs: res.serverTarget, goal: res.goal, readaheadConfigMs: res.readahead, playerPatched: res.playerPatched, policyRewrites: res.policyRewrites, quotaErrors: res.quotaErrors, quotaCapSec: res.quotaCapSec },
+      columns: ['sec', 'videoTime', 'ahead', 'serverTarget', 'quotaErrors'],
+      samples: res.diag,
+    };
+    try {
+      await navigator.clipboard.writeText(JSON.stringify(out));
+      btn.textContent = `Copied (${(res.diag || []).length} samples)`;
+    } catch (_) { btn.textContent = 'Copy failed'; }
+    setTimeout(() => (btn.textContent = 'Copy diagnostics'), 2000);
+  });
+});
+
 function codecName(c) {
   const v = (c || '').split(' / ')[0];
   if (v.startsWith('av01')) return 'AV1';

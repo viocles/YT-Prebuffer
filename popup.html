@@ -23,7 +23,7 @@
       <div class="lbl"><span>Buffer target</span><output id="targetOut"></output></div>
       <input type="range" id="targetSec" min="30" max="1800" step="30">
     </div>
-    <div class="hint">YouTube's server still decides how much it sends: it starts at 15&nbsp;s and raises the limit during playback. The extension makes the player keep downloading without pauses up to that limit.</div>
+    <div class="hint">By default the player keeps only ~20&nbsp;s. With the extension it buffers up to what YouTube's server allows: 15&nbsp;s at the start, rising to 2&nbsp;min during playback.</div>
   </section>
 
   <div class="note" id="reloadNote" hidden>
@@ -37,6 +37,10 @@
     <code id="flags">--mse-video-buffer-size-limit-mb=1024 --mse-audio-buffer-size-limit-mb=100</code>
     <button id="copy">Copy</button>
   </div>
+
+  <footer>
+    <button id="diag" class="ghost" title="Copies the buffer history of this tab (last 15 min) as JSON">Copy diagnostics</button>
+  </footer>
 
   <script src="popup.js"></script>
 </body>

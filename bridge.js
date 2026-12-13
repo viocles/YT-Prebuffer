@@ -16,7 +16,7 @@
   if (window !== top) return; // stats only from the top frame
 
   chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
-    if (!msg || msg.type !== 'ytpb:stats') return;
+    if (!msg || (msg.type !== 'ytpb:stats' && msg.type !== 'ytpb:diag')) return;
     let done = false;
     const finish = (val) => {
       if (done) return;
@@ -28,7 +28,7 @@
       try { finish(JSON.parse(e.detail)); } catch (_) { finish(null); }
     };
     document.addEventListener('ytpb:res', onRes);
-    document.dispatchEvent(new CustomEvent('ytpb:req'));
+    document.dispatchEvent(new CustomEvent('ytpb:req', { detail: msg.type === 'ytpb:diag' ? 'diag' : '' }));
     setTimeout(() => finish(null), 400);
     return true;
   });

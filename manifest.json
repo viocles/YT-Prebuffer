@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "YT Prebuffer",
-  "version": "1.0.0",
-  "description": "Makes YouTube keep buffering ahead instead of idling at 15 s. Local only, sends nothing anywhere.",
+  "version": "1.1.0",
+  "description": "Makes YouTube buffer up to 2 minutes ahead instead of ~20 s. Local only, sends nothing anywhere.",
   "minimum_chrome_version": "111",
   "permissions": ["storage"],
   "icons": {

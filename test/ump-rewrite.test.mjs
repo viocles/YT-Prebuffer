@@ -34,7 +34,8 @@ for (let run = 0; run < 50; run++) {
   const chunks = []; let o = 0;
   while (o < input.length) { const n = run === 0 ? 1 : Math.max(1, Math.floor(Math.random() * (run % 3 === 0 ? 7 : 40000))); chunks.push(input.slice(o, o + n)); o += n; }
   const ctx = {
-    console, Response, Headers, Request, isFinite, TransformStream, ReadableStream, Uint8Array, Symbol, Math, JSON, Object, String, Promise, Map, Array,
+    console, Response, Headers, Request, isFinite, TransformStream, ReadableStream, Uint8Array, Symbol, Math, JSON, Object, String, Promise, Map, Array, Date,
+    setInterval: () => 0,
     localStorage: { getItem: () => JSON.stringify({ enabled: true, targetSec: 300 }) },
     document: { addEventListener() {}, getElementById() { return null; }, querySelector() { return null; }, dispatchEvent() {} },
     CustomEvent: function () {},
