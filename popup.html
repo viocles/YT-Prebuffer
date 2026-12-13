@@ -26,28 +26,26 @@
     <div class="field">
       <div class="lbl"><span>Browser buffer limit</span><output id="limitOut"></output></div>
       <select id="limitMB">
-        <option value="150">150 MB (default)</option>
+        <option value="0">Auto (detect)</option>
+        <option value="150">150 MB (browser default)</option>
         <option value="512">512 MB (flag)</option>
         <option value="1024">1024 MB (flag)</option>
         <option value="2048">2048 MB (flag)</option>
       </select>
     </div>
-    <div class="hint" id="estimate">The buffer is limited by memory: 75&nbsp;% of the browser limit is used for video.</div>
+    <div class="hint" id="estimate"></div>
+    <div class="hint" id="detected" hidden><span id="detectedText"></span> <button id="redetect" class="ghost small">Detect again</button></div>
   </section>
-
-  <div class="note" id="reloadNote" hidden>
-    <span>Applies after reloading the page</span>
-    <button id="reload">Reload</button>
-  </div>
 
   <div class="warn" id="quota" hidden>
     <b>Browser buffer limit reached</b>
-    <span>The browser's limit is lower than the setting above. The extension backed off. Set the limit to 150&nbsp;MB, or start the browser with these flags and pick 1024&nbsp;MB:</span>
+    <span>The extension measured the limit and adapted. For more buffer (4K), start the browser with these flags:</span>
     <code id="flags">--mse-video-buffer-size-limit-mb=1024 --mse-audio-buffer-size-limit-mb=100</code>
     <button id="copy">Copy</button>
   </div>
 
   <footer>
+    <span class="hint">Changes apply immediately.</span>
     <button id="diag" class="ghost" title="Copies the buffer history of this tab (last 15 min) as JSON">Copy diagnostics</button>
   </footer>
 

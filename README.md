@@ -1,88 +1,93 @@
 # YT Prebuffer
 
-A small local Chromium extension (built for [Helium](https://helium.computer), works in any Chromium browser) that makes YouTube buffer **minutes ahead instead of ~20 seconds**, also while the video is paused. Useful when your connection is only about twice the bitrate of the video, e.g. 4K60 on a 50 Mbit/s line, where any dip causes a stall.
+**YouTube loads only ~20 seconds ahead. This extension makes it load minutes ahead, also while the video is paused.**
 
-No background page, no network requests of its own, only the `storage` permission.
+<img src="docs/popup.png" alt="YT Prebuffer popup: 4:02 min buffered ahead of a 4K video" width="300">
 
-## Why YouTube buffers so little
+If your internet is not much faster than the video (for example 4K on a 50 Mbit/s line), every small dip in your connection makes YouTube stop and spin. With a few minutes in the buffer, those dips don't matter anymore.
 
-YouTube's web player streams via **SABR** (server ABR): it POSTs its playback position and buffered ranges to `googlevideo.com/videoplayback`, and the server answers with a UMP stream of media plus a `NextRequestPolicy`. Four limits keep the buffer small:
-
-1. **A fixed byte budget in the player.** The player's policy object holds `20 MB` for video (8 MB on some platforms); its forward buffer is `budget / bitrate`. That is ~105 s at 720p, but only **~7 s at 4K**.
-2. **The player's readahead window.** `playerConfig.mediaCommonConfig.dynamicReadaheadConfig` defaults to `min 15 s, max 120 s, growth 1 s`.
-3. **The server's target.** Every `NextRequestPolicy` (UMP part 35, fields 1/2 in ms) starts at 15 s, grows about 1 s per second of playback and is capped at 120 s. The player waits until its buffer drops below it.
-4. **The server sends up to "reported player time + its target".** Asking for more gets an empty response and a 2 s backoff. While paused, the reported time doesn't move, so neither does the limit.
-
-On top of that, Chromium caps the MSE video buffer at **150 MB** per tab. Going over it makes YouTube's player throw an error.
-
-## What the extension does
-
-| limit | fix |
+| | buffered ahead |
 |---|---|
-| byte budget | wraps the player's policy class when `base.js` loads (found by its constants, so it survives player updates) and raises the video budget to 75 % of your browser limit |
-| readahead window | raises `dynamicReadaheadConfig` to your target in `ytInitialPlayerResponse`, `/youtubei/v1/player` and `/youtubei/v1/get_watch` |
-| server target | rewrites part 35 so the player keeps asking; the media stream passes through unchanged |
-| server window | while the buffer is below your target, the request reports `buffer end - 5 s` as player time (`ClientAbrState.playerTimeMs`); buffered ranges stay truthful, so the server continues right after the buffer end |
+| YouTube without the extension | about 20 s (in 4K often less than 15 s) |
+| with YT Prebuffer, 1080p | 3.5 min after 25 seconds |
+| with YT Prebuffer, 4K (with the optional flag) | 4 min |
+| paused, with YT Prebuffer | keeps loading up to the same amount |
 
-Plus: detects `QuotaExceededError`, backs off and tells you; popup with live buffer, quality, bitrate, how much fits into the budget, and *Copy diagnostics* (buffer history of the last 15 min as JSON, for bug reports).
-
-Only the SABR media requests and the player config are touched. Watch-time reporting, ads and everything else are separate requests and stay untouched.
-
-## Measurements
-
-Helium 159 / Chromium 159, Windows, 50 Mbit/s line.
-
-**YouTube default** (720p, 2.5 min): server allows 15 s → 120 s, the player keeps **~20 s** the whole time.
-
-**With the extension** (1080p, 3.3 Mbit/s, 140 MB budget):
-
-| after | buffered |
-|---|---|
-| 1 s | 19 s |
-| 6 s | 62 s |
-| 13 s | 120 s |
-| 25 s | **215 s** (budget full) |
-
-**Paused right after seeking** to an unbuffered position: 19 s → 110 s after 7 s → **213 s** after 13 s, without playing.
-
-**Browser buffer limit:** 139 MB until `QuotaExceededError` by default, 1017 MB with `--mse-video-buffer-size-limit-mb=1024`.
-
-How much fits: `budget / bitrate`. With the default 150 MB limit (112 MB budget): ~4.5 min at 1080p (3.3 Mbit/s), ~39 s at 4K60 (24 Mbit/s). With 1024 MB (768 MB budget): ~4 min at 4K60.
+Tested in Helium. Should work in any Chromium browser (Chrome, Brave, Edge, Vivaldi). Not in Firefox.
 
 ## Install
 
-1. Clone this repo into a folder that stays where it is.
-2. Open `chrome://extensions`, enable **Developer mode**.
-3. **Load unpacked** → select the repo folder.
-4. Pin the extension, open a YouTube video, click the icon.
+1. Download this repo: **Code → Download ZIP** and unzip it, or `git clone`. Put it in a folder that stays where it is, the browser loads the extension from there.
+2. Open `chrome://extensions` (also in Helium, Brave and Edge).
+3. Turn on **Developer mode** (top right).
+4. Click **Load unpacked** and select the folder.
+5. Reload YouTube tabs that were already open. Done.
 
-To update: `git pull`, click the reload icon on the extension card, reload YouTube.
+To update: download again (or `git pull`), then click the reload icon on the extension card.
 
-### Settings
+## Use
 
-- **Buffer target:** how far ahead to buffer (30 s – 30 min).
-- **Browser buffer limit:** must match your browser. Leave it at **150 MB** unless you start the browser with the flags below. A higher setting than the real limit makes the player error out; the extension then backs off and shows a warning.
+Nothing to do: open a video and watch. Everything works when you click from video to video, no reloading needed.
 
-### Raise the browser buffer limit (for 4K)
+Click the extension icon to see how much is loaded. Settings apply immediately:
 
-Add these flags to the browser shortcut (right-click → Properties → Target, after `chrome.exe"`), then set *Browser buffer limit* to 1024 MB:
+- **Buffer target:** how far ahead to load (default 5 min).
+- **Browser buffer limit:** leave it on **Auto**. The extension finds out how much your browser can hold and remembers it.
 
-```
---mse-video-buffer-size-limit-mb=1024 --mse-audio-buffer-size-limit-mb=100
-```
+## Optional: more buffer for 4K
 
-Check under `chrome://version` → Command Line. The flags only apply when the browser is started through that shortcut; close it completely first.
+Your browser holds at most **150 MB** of video per tab. That is plenty for 1080p (several minutes), but only about **40 seconds of 4K**. You can raise it with a start option (Windows):
 
-## Files
+1. Right-click the browser shortcut (taskbar or Start menu) → **Properties**.
+2. In **Target**, add this at the end, after `chrome.exe"` and a space:
+   ```
+   --mse-video-buffer-size-limit-mb=1024 --mse-audio-buffer-size-limit-mb=100
+   ```
+3. Close the browser completely and start it with that shortcut.
+4. Check under `chrome://version` → *Command Line* that the options are there.
 
-| file | purpose |
+The extension notices this automatically. If it had already detected 150 MB before, click **Detect again** in the popup. The flags only apply when the browser is started through that shortcut.
+
+## Questions
+
+**Does it send any data?** No. It only changes how YouTube's own player talks to YouTube. No tracking, no servers, only the `storage` permission.
+
+**Does it use more data?** It loads ahead what you are about to watch anyway. If you stop a video early, the part loaded ahead was downloaded for nothing.
+
+**How much memory does it use?** At most 75 % of the browser limit, so about 110 MB normally, or about 770 MB with the 4K option.
+
+**What happens the first time the limit is reached?** The extension measures the limit and adapts. YouTube lets the buffer run down once and then fills it again, without interrupting the video. After that it never goes over the limit again.
+
+**Live streams?** Not affected, there is nothing to load ahead.
+
+**Something doesn't work?** Click **Copy diagnostics** in the popup and paste the result into a new issue.
+
+## How it works
+
+YouTube's web player streams via SABR: it tells YouTube's server where it is and what it has buffered, and the server decides what to send. Four limits keep the buffer small; the extension lifts each of them:
+
+| limit | what the extension does |
 |---|---|
-| `main.js` | page-context script (document_start): policy class hook, fetch hook, player config patch, UMP/protobuf rewrite, position hint, stats |
-| `bridge.js` | isolated-world script: mirrors settings into localStorage, relays stats to the popup |
-| `popup.*` | UI |
-| `test/*.test.mjs` | offline tests (Node 18+), e.g. `node test/player-budget.test.mjs main.js` |
+| The player has a fixed 20 MB budget for the video buffer (~7 s at 4K). | Finds the player's settings class by its default values when YouTube loads its player (`base.js`) and raises the budget to 75 % of the browser limit. Works across player updates and obfuscated builds. |
+| The player config allows only 15 s, slowly growing to 120 s. | Raises it in every player response, including when you click to the next video (`/youtubei/v1/get_watch`). |
+| Every server response says "15 s is enough" (UMP part 35, `NextRequestPolicy`). | Rewrites that target, so the player keeps asking. The video data itself passes through unchanged. |
+| The server sends only up to "playback position + its target", so nothing more while paused. | While the buffer is below your target, the request reports the end of the buffer (minus 5 s) as position. The buffered ranges stay truthful, so the server continues right where the buffer ends. |
 
-## Notes
+The browser limit is detected from the first `QuotaExceededError` on the video buffer: the bytes buffered at that moment are the limit. It is stored in YouTube's local storage of your browser.
 
-- YouTube changes its player often. If the popup says *player budget not patched* or the buffer stays at ~20 s, open an issue with the output of *Copy diagnostics*.
-- Live streams are not affected.
+All of it runs in `main.js` in the page context; `bridge.js` passes settings and stats between the popup and the page.
+
+## Development
+
+No build step. Offline tests (Node 18+):
+
+```
+node test/player-budget.test.mjs main.js
+node test/position-hint.test.mjs main.js
+node test/player-config.test.mjs main.js
+node test/ump-rewrite.test.mjs main.js
+```
+
+## License
+
+MIT. Not affiliated with YouTube or Google.
