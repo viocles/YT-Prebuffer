@@ -17,13 +17,13 @@ Tested in Helium. Should work in any Chromium browser (Chrome, Brave, Edge, Viva
 
 ## Install
 
-1. Download this repo: **Code → Download ZIP** and unzip it, or `git clone`. Put it in a folder that stays where it is, the browser loads the extension from there.
+1. **[Download yt-prebuffer.zip](https://github.com/viocles/YT-Prebuffer/releases/latest/download/yt-prebuffer.zip)** (latest release) and unzip it into a folder that stays where it is. The browser loads the extension from there.
 2. Open `chrome://extensions` (also in Helium, Brave and Edge).
 3. Turn on **Developer mode** (top right).
-4. Click **Load unpacked** and select the folder.
+4. Click **Load unpacked** and select the `yt-prebuffer` folder.
 5. Reload YouTube tabs that were already open. Done.
 
-To update: download again (or `git pull`), then click the reload icon on the extension card.
+To update: download the new zip and unzip it into the same folder (overwrite the files), then click the reload icon on the extension card. Same folder = your settings stay. What changed: [CHANGELOG](CHANGELOG.md).
 
 ## Use
 
@@ -79,7 +79,7 @@ All of it runs in `main.js` in the page context; `bridge.js` passes settings and
 
 ## Development
 
-No build step. Offline tests (Node 18+):
+No build step: load the repo folder itself with **Load unpacked**. Offline tests (Node 18+), also run by GitHub Actions on every push:
 
 ```
 node test/player-budget.test.mjs main.js
@@ -87,6 +87,8 @@ node test/position-hint.test.mjs main.js
 node test/player-config.test.mjs main.js
 node test/ump-rewrite.test.mjs main.js
 ```
+
+Release: bump `version` in `manifest.json`, add a section to `CHANGELOG.md`, push a tag `v<version>`. GitHub Actions runs the tests and publishes the release with `yt-prebuffer.zip`.
 
 ## License
 
