@@ -1,5 +1,5 @@
 'use strict';
-const DEF = { enabled: true, targetSec: 300 };
+const DEF = { enabled: true, targetSec: 300, limitMB: 150 };
 const KEYS = Object.keys(DEF);
 const $ = (id) => document.getElementById(id);
 let cfg = { ...DEF };
@@ -14,6 +14,8 @@ function render() {
   $('enabled').checked = cfg.enabled;
   $('targetSec').value = cfg.targetSec;
   $('targetOut').textContent = fmt(cfg.targetSec);
+  $('limitMB').value = String(cfg.limitMB);
+  $('limitOut').textContent = `${Math.floor(cfg.limitMB * 0.75)} MB for video`;
 }
 
 function save(patch) {
@@ -26,6 +28,7 @@ chrome.storage.local.get(DEF, (c) => { cfg = c; render(); });
 
 $('enabled').addEventListener('change', (e) => save({ enabled: e.target.checked }));
 $('targetSec').addEventListener('input', (e) => save({ targetSec: +e.target.value }));
+$('limitMB').addEventListener('change', (e) => save({ limitMB: +e.target.value }));
 $('reload').addEventListener('click', () => { if (tabId != null) chrome.tabs.reload(tabId); });
 $('copy').addEventListener('click', async () => {
   try {
@@ -45,8 +48,8 @@ $('diag').addEventListener('click', () => {
       extension: chrome.runtime.getManifest().version,
       browser: ua ? ua.brands.map((b) => `${b.brand} ${b.version}`).join(', ') : navigator.userAgent,
       cfg: res.cfg,
-      now: { res: res.res, codecs: res.codecs, bw: res.bw, ahead: +res.ahead.toFixed(1), serverTargetMs: res.serverTarget, goal: res.goal, readaheadConfigMs: res.readahead, playerPatched: res.playerPatched, policyRewrites: res.policyRewrites, quotaErrors: res.quotaErrors, quotaCapSec: res.quotaCapSec },
-      columns: ['sec', 'videoTime', 'ahead', 'serverTarget', 'quotaErrors'],
+      now: { res: res.res, codecs: res.codecs, bw: res.bw, ahead: +res.ahead.toFixed(1), serverTargetMs: res.serverTarget, goal: res.goal, readaheadConfigMs: res.readahead, budgetMB: res.budgetMB, playerClass: res.classPatched, videoBitrate: res.vbitrate, playerPatched: res.playerPatched, policyRewrites: res.policyRewrites, timeShifts: res.timeShifts, quotaErrors: res.quotaErrors, quotaCapSec: res.quotaCapSec },
+      columns: ['sec', 'videoTime', 'ahead', 'serverTarget', 'quotaErrors', 'paused', 'positionHints'],
       samples: res.diag,
     };
     try {
@@ -79,7 +82,8 @@ function show(s) {
   if (!s.ok) return showNone('No video on this page');
   const applied = s.cfg || {};
   const left = s.dur && isFinite(s.dur) ? s.dur - s.t : Infinity;
-  const goal = Math.min(applied.enabled ? s.goal : 15, left);
+  const fitsBar = s.vbitrate ? (s.budgetMB * 1048576 * 8) / s.vbitrate : Infinity;
+  const goal = Math.min(applied.enabled ? Math.min(s.goal, fitsBar) : 20, left);
   $('ahead').textContent = fmt(s.ahead);
   $('barFill').style.width = `${Math.min(100, (s.ahead / Math.max(goal, 1)) * 100)}%`;
   $('barFill').parentElement.classList.toggle('low', s.ahead < 5 && !s.paused && left > 5);
@@ -92,15 +96,22 @@ function show(s) {
   if (mbit) parts.push(`connection ${(mbit / 1000).toFixed(0)} Mbit/s`);
   $('meta').textContent = s.ad ? 'Ad playing' : s.live ? 'Live stream (no prebuffering possible)' : parts.join(' · ') || '…';
 
+  // what fits: memory budget / video bitrate, capped by the target
+  const fits = s.vbitrate ? (s.budgetMB * 1048576 * 8) / s.vbitrate : Infinity;
+  const reach = Math.min(s.goal, fits);
+  $('estimate').textContent = s.vbitrate
+    ? `${s.budgetMB} MB for video ≈ ${fmt(fits)} at ${(s.vbitrate / 1e6).toFixed(1)} Mbit/s. Larger buffer: raise the browser limit (needs the flag below).`
+    : `${s.budgetMB || Math.floor(cfg.limitMB * 0.75)} MB of the browser limit are used for video.`;
+
   const st = $('state');
   if (!applied.enabled) {
     st.className = 'state off';
-    st.textContent = 'Off: YouTube default (15 s, grows slowly)';
-  } else if (s.policyRewrites > 0) {
+    st.textContent = 'Off: YouTube default (~20 s)';
+  } else if (s.policyRewrites > 0 || s.timeShifts > 0) {
     st.className = 'state ok';
-    let txt = `Active · target ${fmt(s.goal)}`;
-    if (s.serverTarget) txt += ` · server allows ${fmt(s.serverTarget / 1000)}`;
-    if (s.quotaCapSec) txt += ' · capped by browser limit';
+    let txt = `Active · up to ${fmt(reach)} at this quality`;
+    if (!s.classPatched) txt += ' · player budget not patched (reload)';
+    if (s.quotaCapSec) txt += ' · backed off (browser limit)';
     st.textContent = txt;
   } else {
     st.className = 'state bad';

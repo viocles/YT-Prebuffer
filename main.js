@@ -1,13 +1,17 @@
 // YT Prebuffer: runs in the page context (MAIN world) at document_start,
 // i.e. before YouTube's own scripts.
 //
-// YouTube streams via "SABR". Two things keep the buffer small:
-//  1. the player's own readahead window (dynamicReadaheadConfig: 15 s, slowly growing),
-//     which holds it at ~20 s even when the server would send more,
-//  2. the server's target in every response (UMP part 35, NextRequestPolicy):
-//     starts at 15 s, grows ~1 s per second of playback, capped at 120 s.
-// This extension raises (1) to your target before the player reads it and rewrites (2)
-// so the player keeps asking; the server still decides how much it actually sends.
+// YouTube streams via "SABR". Four things keep the buffer small, all handled here:
+//  1. a fixed byte budget in the player: forward buffer = 20 MB / bitrate
+//     (~105 s at 720p, ~7 s at 4K). Raised by wrapping the player's policy class.
+//  2. the player's readahead window (dynamicReadaheadConfig: min 15 s, max 120 s,
+//     growth 1 s). Raised in the player response before the player reads it.
+//  3. the server's target in every response (UMP part 35, NextRequestPolicy):
+//     15 s, growing ~1 s per second of playback, capped at 120 s. Rewritten so the
+//     player keeps asking.
+//  4. the server sends up to "reported player time + its target". While the buffer
+//     is below the goal, the request reports "buffer end - 5 s" (position hint), so
+//     the server keeps sending, also while paused.
 (() => {
   'use strict';
   const MARK = Symbol.for('ytpb');
@@ -15,17 +19,25 @@
   Object.defineProperty(window, MARK, { value: true });
 
   const KEY = 'ytpb:cfg';
-  const DEF = { enabled: true, targetSec: 300 };
+  const MB = 1048576;
+  // limitMB = the browser's MSE video buffer limit (150 MB unless started with
+  // --mse-video-buffer-size-limit-mb). Exceeding it makes YouTube throw a player error.
+  const DEF = { enabled: true, targetSec: 300, limitMB: 150 };
   const cfg = { ...DEF };
   try {
     const raw = JSON.parse(localStorage.getItem(KEY) || '{}');
     if ('enabled' in raw) cfg.enabled = raw.enabled !== false;
     if ('targetSec' in raw) cfg.targetSec = Math.min(3600, Math.max(15, Math.round(+raw.targetSec) || DEF.targetSec));
+    if ('limitMB' in raw) cfg.limitMB = Math.min(8192, Math.max(150, Math.round(+raw.limitMB) || DEF.limitMB));
   } catch (_) {}
 
   // serverTarget = latest raw target from the server (ms), not the rewritten one
-  const st = { policyRewrites: 0, serverTarget: 0, quotaErrors: 0, quotaCapSec: 0, playerPatched: 0 };
+  const st = { policyRewrites: 0, serverTarget: 0, quotaErrors: 0, quotaCapSec: 0, playerPatched: 0, timeShifts: 0, classPatched: '', budgetMB: 0 };
   const goalSec = () => (st.quotaCapSec ? Math.min(cfg.targetSec, st.quotaCapSec) : cfg.targetSec);
+  // forward video buffer the player may hold: 75 % of the browser limit (VBR peaks,
+  // segment granularity), lowered after a quota error
+  let budgetBytes = Math.floor(cfg.limitMB * 0.75) * MB;
+  st.budgetMB = Math.round(budgetBytes / MB);
 
   function bufferInfo() {
     const p = document.getElementById('movie_player');
@@ -40,15 +52,24 @@
   }
 
   // ---- Diagnostics: one sample every 5 s, last 15 minutes ----
-  // [wallclock s, video time s, buffered ahead s, server target s, quota errors]
+  // [wallclock s, video time s, buffered ahead s, server target s, quota errors, paused, position hints]
   const diag = [];
   const t0 = Date.now();
   setInterval(() => {
     const b = bufferInfo();
     if (!b || !b.v.currentSrc) return;
-    diag.push([Math.round((Date.now() - t0) / 1000), Math.round(b.t), +b.ahead.toFixed(1), Math.round(st.serverTarget / 1000), st.quotaErrors]);
+    diag.push([Math.round((Date.now() - t0) / 1000), Math.round(b.t), +b.ahead.toFixed(1), Math.round(st.serverTarget / 1000), st.quotaErrors, b.v.paused ? 1 : 0, st.timeShifts]);
     if (diag.length > 180) diag.shift();
   }, 5000);
+
+  // average bitrate (bit/s) of the video format currently playing
+  function videoBitrate(p, codecs) {
+    try {
+      const itag = +((/\((\d+)\)/.exec((codecs || '').split(' / ')[0]) || [])[1]);
+      const f = itag && p.getPlayerResponse().streamingData.adaptiveFormats.find((x) => x.itag === itag);
+      return f ? f.averageBitrate || f.bitrate || 0 : 0;
+    } catch (_) { return 0; }
+  }
 
   function readaheadConfig(p) {
     try {
@@ -77,6 +98,7 @@
         res: s.resolution || '',
         codecs: s.codecs || '',
         bw: s.bandwidth_kbps || '',
+        vbitrate: b ? videoBitrate(b.p, s.codecs) : 0,
         ...st,
       };
       if (e.detail === 'diag') {
@@ -97,6 +119,8 @@
       } catch (e) {
         if (e && e.name === 'QuotaExceededError') {
           st.quotaErrors++;
+          budgetBytes = Math.max(20 * MB, Math.floor(budgetBytes * 0.6));
+          st.budgetMB = Math.round(budgetBytes / MB);
           const b = bufferInfo();
           if (b) {
             const cap = Math.max(15, Math.floor(b.ahead) - 10);
@@ -109,6 +133,53 @@
   }
 
   if (!cfg.enabled) return;
+
+  // ---- Byte budget: wrap the player's policy class ----
+  // The player (base.js) defines a policy class whose constructor sets a 20 MB video
+  // budget (20971520), an 8 MB audio budget (8388608), max readahead 120 s and min 15 s;
+  // its forward buffer is budget / bitrate. Names are minified and change with every
+  // player release, so the class is found by those constants and the budget field by
+  // its value. The wrapped class guards the field so later writes can't go below ours.
+  // base.js sets window._yt_player when it runs; its "load" event fires right after
+  // execution, before any player is created.
+  const VIDEO_BUDGET_DEFAULT = 20971520;
+  function guardBudget(obj) {
+    for (const key of Object.keys(obj)) {
+      if (obj[key] !== VIDEO_BUDGET_DEFAULT) continue;
+      let v = obj[key];
+      Object.defineProperty(obj, key, {
+        configurable: true,
+        enumerable: true,
+        get: () => Math.max(v, budgetBytes),
+        set: (x) => { v = x; },
+      });
+    }
+  }
+  function patchPlayerClass() {
+    const g = window._yt_player;
+    if (!g || typeof g !== 'object' || g[MARK]) return;
+    for (const k of Object.keys(g)) {
+      const C = g[k];
+      if (typeof C !== 'function') continue;
+      let s;
+      try { s = Function.prototype.toString.call(C); } catch (_) { continue; }
+      if (!s.startsWith('class') || !s.includes(String(VIDEO_BUDGET_DEFAULT)) || !s.includes('8388608') || !/=\s*120\s*[;,]/.test(s) || !/=\s*15\s*[;,]/.test(s)) continue;
+      g[k] = class extends C {
+        constructor(...a) {
+          super(...a);
+          guardBudget(this);
+        }
+      };
+      st.classPatched = k;
+      break;
+    }
+    try { Object.defineProperty(g, MARK, { value: true }); } catch (_) {}
+  }
+  document.addEventListener('load', (e) => {
+    const t = e.target;
+    if (t && t.tagName === 'SCRIPT' && /\/player\/[^?#]*\/base\.js/.test(t.src || '')) patchPlayerClass();
+  }, true);
+  document.addEventListener('DOMContentLoaded', patchPlayerClass); // fallback: applies to the next video
 
   // ---- Protobuf / UMP ----
   const pbVarint = (v) => {
@@ -306,23 +377,75 @@
     }
   }
 
+  // ---- Position hint: the server sends up to "player time + its target" ----
+  // While the buffer is below the goal, report the player time as "buffer end - 5 s"
+  // (ClientAbrState.playerTimeMs, field 1.28 of the request). Buffered ranges stay
+  // truthful, so the server continues right after the buffer end. This keeps the
+  // buffer growing while playing and while paused.
+  const LEAD_SEC = 5;
+  function reportedTimeMs() {
+    const b = bufferInfo();
+    if (!b || !isFinite(b.v.duration) || (b.p && b.p.classList && b.p.classList.contains('ad-showing'))) return 0;
+    if (b.ahead >= goalSec() - 2) return 0;
+    const rep = b.t + b.ahead - LEAD_SEC;
+    return rep > b.t + 1 ? Math.round(rep * 1000) : 0;
+  }
+
+  function patchAbrRequest(b, repMs) {
+    const top = pbParse(b);
+    const abr = top && top.find((x) => x.f === 1 && x.w === 2);
+    if (!abr) return null;
+    // locate the message payload: skip key and length varints
+    let o = abr.start;
+    while (b[o] & 0x80) o++; o++; // key
+    while (b[o] & 0x80) o++; o++; // length
+    const payload = b.subarray(o, abr.end);
+    const fields = pbParse(payload);
+    if (!fields) return null;
+    const pt = fields.find((x) => x.f === 28 && x.w === 0);
+    if (pt && pt.value >= repMs) return null;
+    const ptBytes = new Uint8Array([...pbVarint(28 * 8), ...pbVarint(repMs)]);
+    const parts = pt ? [payload.subarray(0, pt.start), ptBytes, payload.subarray(pt.end)] : [payload, ptBytes];
+    const newLen = parts.reduce((n, p) => n + p.length, 0);
+    const all = [b.subarray(0, abr.start), new Uint8Array([...pbVarint(1 * 8 + 2), ...pbVarint(newLen)]), ...parts, b.subarray(abr.end)];
+    const out = new Uint8Array(all.reduce((n, p) => n + p.length, 0));
+    let k = 0;
+    for (const p of all) { out.set(p, k); k += p.length; }
+    return out;
+  }
+
+  async function sabrFetch(input, init) {
+    const rep = reportedTimeMs();
+    if (rep) {
+      try {
+        if (input instanceof Request && !(init && init.body)) {
+          const nb = patchAbrRequest(new Uint8Array(await input.clone().arrayBuffer()), rep);
+          if (nb) { input = new Request(input, { body: nb }); st.timeShifts++; }
+        } else if (init && (init.body instanceof Uint8Array || init.body instanceof ArrayBuffer)) {
+          const nb = patchAbrRequest(new Uint8Array(init.body), rep);
+          if (nb) { init = { ...init, body: nb }; st.timeShifts++; }
+        }
+      } catch (_) {}
+    }
+    return wrapUmp(await nativeFetch.call(window, input, init));
+  }
+
   // ---- fetch hook: SABR POSTs to /videoplayback, player config endpoints ----
   const PLAYER_RE = /\/youtubei\/v1\/(?:player|get_watch)(?:\?|$)/;
   const nativeFetch = window.fetch;
   if (nativeFetch) {
     window.fetch = function fetch(input, init) {
-      const p = nativeFetch.apply(this, arguments);
       try {
         const isReq = input instanceof Request;
         const url = typeof input === 'string' ? input : isReq ? input.url : String((input && input.href) || input);
-        if (PLAYER_RE.test(url)) return p.then(patchPlayerFetch);
-        if (!url.includes('/videoplayback')) return p;
-        const method = String((init && init.method) || (isReq ? input.method : 'GET')).toUpperCase();
-        if (method !== 'POST') return p;
-        return p.then(wrapUmp);
-      } catch (_) {
-        return p;
-      }
+        if (url.includes('/videoplayback')) {
+          const method = String((init && init.method) || (isReq ? input.method : 'GET')).toUpperCase();
+          if (method === 'POST') return sabrFetch(input, init);
+        } else if (PLAYER_RE.test(url)) {
+          return nativeFetch.apply(this, arguments).then(patchPlayerFetch);
+        }
+      } catch (_) {}
+      return nativeFetch.apply(this, arguments);
     };
   }
 })();

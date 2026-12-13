@@ -4,10 +4,10 @@
 (() => {
   'use strict';
   const KEY = 'ytpb:cfg';
-  const DEF = { enabled: true, targetSec: 300 };
+  const DEF = { enabled: true, targetSec: 300, limitMB: 150 };
 
   const write = (c) => {
-    try { localStorage.setItem(KEY, JSON.stringify({ enabled: c.enabled, targetSec: c.targetSec })); } catch (_) {}
+    try { localStorage.setItem(KEY, JSON.stringify({ enabled: c.enabled, targetSec: c.targetSec, limitMB: c.limitMB })); } catch (_) {}
   };
   const load = () => chrome.storage.local.get(DEF, write);
   load();

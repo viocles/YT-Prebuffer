@@ -23,7 +23,16 @@
       <div class="lbl"><span>Buffer target</span><output id="targetOut"></output></div>
       <input type="range" id="targetSec" min="30" max="1800" step="30">
     </div>
-    <div class="hint">By default the player keeps only ~20&nbsp;s. With the extension it buffers up to what YouTube's server allows: 15&nbsp;s at the start, rising to 2&nbsp;min during playback.</div>
+    <div class="field">
+      <div class="lbl"><span>Browser buffer limit</span><output id="limitOut"></output></div>
+      <select id="limitMB">
+        <option value="150">150 MB (default)</option>
+        <option value="512">512 MB (flag)</option>
+        <option value="1024">1024 MB (flag)</option>
+        <option value="2048">2048 MB (flag)</option>
+      </select>
+    </div>
+    <div class="hint" id="estimate">The buffer is limited by memory: 75&nbsp;% of the browser limit is used for video.</div>
   </section>
 
   <div class="note" id="reloadNote" hidden>
@@ -33,7 +42,7 @@
 
   <div class="warn" id="quota" hidden>
     <b>Browser buffer limit reached</b>
-    <span>Chromium only keeps ~150&nbsp;MB of video buffered by default (≈ 45&nbsp;s of 4K60). Start the browser with these flags to raise it:</span>
+    <span>The browser's limit is lower than the setting above. The extension backed off. Set the limit to 150&nbsp;MB, or start the browser with these flags and pick 1024&nbsp;MB:</span>
     <code id="flags">--mse-video-buffer-size-limit-mb=1024 --mse-audio-buffer-size-limit-mb=100</code>
     <button id="copy">Copy</button>
   </div>
